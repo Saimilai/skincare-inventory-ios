@@ -118,6 +118,9 @@ final class SkincareInventoryTests: XCTestCase {
     func testUnavailableSelfUpdatePreservesPersistentInventoryAndUpdateEntry() throws {
         let controller = InventoryViewController()
         controller.loadViewIfNeeded()
+        controller.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        controller.view.setNeedsLayout()
+        controller.view.layoutIfNeeded()
         let webView = try XCTUnwrap(controller.view.subviews.compactMap { $0 as? WKWebView }.first)
         webView.stopLoading()
         defer {
@@ -126,7 +129,15 @@ final class SkincareInventoryTests: XCTestCase {
             webView.uiDelegate = nil
         }
         let store = webView.configuration.websiteDataStore
-        let updateEntry: UIButton = try XCTUnwrap(findView("inventory.updates", in: controller.view))
+        let oldUpdateEntry: UIButton? = findView("inventory.updates", in: controller.view)
+        XCTAssertNil(oldUpdateEntry, "Updates must not occupy a global native toolbar.")
+        let safeFrame = controller.view.safeAreaLayoutGuide.layoutFrame
+        XCTAssertGreaterThan(webView.frame.width, 0)
+        XCTAssertGreaterThan(webView.frame.height, 0)
+        XCTAssertEqual(webView.frame.minX, safeFrame.minX, accuracy: 0.5)
+        XCTAssertEqual(webView.frame.maxX, safeFrame.maxX, accuracy: 0.5)
+        XCTAssertEqual(webView.frame.minY, safeFrame.minY, accuracy: 0.5)
+        XCTAssertEqual(webView.frame.maxY, safeFrame.maxY, accuracy: 0.5)
         XCTAssertTrue(store.isPersistent)
         XCTAssertTrue(store === WKWebsiteDataStore.default())
 
@@ -142,10 +153,11 @@ final class SkincareInventoryTests: XCTestCase {
         XCTAssertTrue(webView.configuration.websiteDataStore === store)
         XCTAssertTrue(store.isPersistent)
         XCTAssertTrue(store === WKWebsiteDataStore.default())
-        XCTAssertTrue(updateEntry.isEnabled)
-        XCTAssertTrue(isVisible(updateEntry))
-        XCTAssertFalse(updateEntry.actions(forTarget: controller, forControlEvent: .touchUpInside)?.isEmpty ?? true,
-                       "The manual update entry must remain available even when native installation is unsupported.")
+        XCTAssertTrue(webView.isUserInteractionEnabled)
+        XCTAssertTrue(webView.scrollView.isScrollEnabled)
+        XCTAssertNotNil(webView.navigationDelegate)
+        XCTAssertEqual(webView.frame, safeFrame,
+                       "Checking installation availability must not reduce the inventory viewport.")
     }
 
     @MainActor
