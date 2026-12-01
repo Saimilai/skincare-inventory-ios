@@ -60,7 +60,7 @@ def context():
         "source_commit": source,
         "run_id": os.environ.get("GITHUB_RUN_ID", "local"),
         "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT", "1"),
-        "app_version": os.environ.get("APP_VERSION", "1.0.1"),
+        "app_version": os.environ.get("APP_VERSION", "1.0.2"),
         "build_number": os.environ.get("BUILD_NUMBER", os.environ.get("GITHUB_RUN_NUMBER", "1")),
     }
 
@@ -426,7 +426,7 @@ def report():
     lines = [
         "# 库存 IPA 验证报告", "",
         "- App 版本：{}（构建 {}）".format(metadata["app_version"], metadata["build_number"]),
-        "- 新增 App 更新检查、下载校验、原生确认覆盖更新及系统文件交接入口；保留键盘安全区域适配。",
+        "- App 更新入口移至“我的”页最底部；移除各页顶部更新栏，保留下载校验、覆盖更新和键盘安全区域适配。",
         "- 源码提交：{}".format(metadata["source_commit"]),
         "- 测试与打包运行 ID：{}".format(metadata["run_id"]),
         "- Xcode：16.4；设备架构：arm64；最低系统：iOS 14.0。",

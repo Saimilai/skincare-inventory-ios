@@ -32,10 +32,9 @@ final class InventoryViewController: UIViewController {
     private var keyboardFrameInScreen: CGRect?
     private var keyboardObservers: [NSObjectProtocol] = []
     private lazy var fileShareCoordinator = FileShareCoordinator(presenter: self)
-    private let updateBar = UIView()
-    private let updateButton = UIButton(type: .system)
     private lazy var updateChecker = makeInventoryUpdateService()
     private var didCheckUpdates = false
+    private var updateEntryReady = false
     private let lastUpdateCheckKey = "inventory.appUpdate.lastSuccessfulCheck"
     private let availableUpdateKey = "inventory.appUpdate.availableVersion"
     private let backgroundColor = UIColor(red: 9 / 255, green: 11 / 255, blue: 10 / 255, alpha: 1)
@@ -46,10 +45,8 @@ final class InventoryViewController: UIViewController {
         super.viewDidLoad()
         view.backgroundColor = backgroundColor
         overrideUserInterfaceStyle = .dark
-        configureUpdateBar()
         configureWebView()
         configureOverlays()
-        view.bringSubviewToFront(updateBar)
         observeKeyboard()
         if compatibilityScriptAvailable {
             loadWebsite()
@@ -65,6 +62,8 @@ final class InventoryViewController: UIViewController {
         keyboardObservers.forEach { NotificationCenter.default.removeObserver($0) }
         webView?.configuration.userContentController
             .removeScriptMessageHandler(forName: AppConfig.bridgeHandlerName)
+        webView?.configuration.userContentController
+            .removeScriptMessageHandler(forName: AppConfig.updatesBridgeHandlerName)
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -91,47 +90,21 @@ final class InventoryViewController: UIViewController {
         }
     }
 
-    private func configureUpdateBar() {
-        updateBar.translatesAutoresizingMaskIntoConstraints = false
-        updateBar.backgroundColor = backgroundColor
-        view.addSubview(updateBar)
-        let version = UILabel()
-        version.translatesAutoresizingMaskIntoConstraints = false
-        version.text = "库存 · \(AppConfig.appVersion)"
-        version.font = .preferredFont(forTextStyle: .caption1)
-        version.adjustsFontForContentSizeCategory = true
-        version.textColor = .secondaryLabel
-        version.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        updateBar.addSubview(version)
-        updateButton.translatesAutoresizingMaskIntoConstraints = false
-        updateButton.titleLabel?.font = .preferredFont(forTextStyle: .subheadline)
-        updateButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        updateButton.accessibilityIdentifier = "inventory.updates"
-        updateButton.addTarget(self, action: #selector(openUpdates), for: .touchUpInside)
-        updateBar.addSubview(updateButton)
-        refreshUpdateButton()
-        NSLayoutConstraint.activate([
-            updateBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            updateBar.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
-            updateBar.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
-            updateBar.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            version.leadingAnchor.constraint(equalTo: updateBar.leadingAnchor, constant: 16),
-            version.centerYAnchor.constraint(equalTo: updateBar.centerYAnchor),
-            version.trailingAnchor.constraint(lessThanOrEqualTo: updateButton.leadingAnchor, constant: -12),
-            updateButton.trailingAnchor.constraint(equalTo: updateBar.trailingAnchor, constant: -16),
-            updateButton.topAnchor.constraint(equalTo: updateBar.topAnchor),
-            updateButton.bottomAnchor.constraint(equalTo: updateBar.bottomAnchor),
-            updateButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
-        ])
-    }
-
-    private func refreshUpdateButton() {
+    private func refreshUpdateEntry() {
+        guard let webView = webView, AppConfig.isTrusted(webView.url) else { return }
         let available = UserDefaults.standard.string(forKey: availableUpdateKey)
         let hasUpdate = available.map {
             $0.range(of: #"^\d+\.\d+\.\d+$"#, options: .regularExpression) != nil &&
                 $0.compare(AppConfig.appVersion, options: .numeric) == .orderedDescending
         } ?? false
-        updateButton.setTitle(hasUpdate ? "有新版 · App 更新" : "App 更新", for: .normal)
+        let state: [String: Any] = [
+            "version": AppConfig.appVersion,
+            "availableVersion": hasUpdate ? (available ?? "") : ""
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: state),
+              let argument = String(data: data, encoding: .utf8) else { return }
+        let script = "if(window.__inventoryAppUpdates){window.__inventoryAppUpdates.update(\(argument));}"
+        webView.evaluateJavaScript(script, completionHandler: nil)
     }
 
     private func recordAvailableUpdate(_ release: AppUpdateRelease?) {
@@ -141,11 +114,13 @@ final class InventoryViewController: UIViewController {
         } else {
             UserDefaults.standard.removeObject(forKey: availableUpdateKey)
         }
-        refreshUpdateButton()
+        refreshUpdateEntry()
     }
 
-    @objc private func openUpdates() {
-        guard presentedViewController == nil, !fileShareCoordinator.isBusy else { return }
+    private func openUpdates() {
+        guard updateEntryReady, view.window != nil,
+              loadingOverlay.isHidden, errorOverlay.isHidden,
+              presentedViewController == nil, !fileShareCoordinator.isBusy else { return }
         view.endEditing(true)
         let controller = AppUpdateViewController(service: makeInventoryUpdateService()) { [weak self] release in
             self?.recordAvailableUpdate(release)
@@ -168,6 +143,10 @@ final class InventoryViewController: UIViewController {
         contentController.add(
             WeakScriptMessageHandler(target: self),
             name: AppConfig.bridgeHandlerName
+        )
+        contentController.add(
+            WeakScriptMessageHandler(target: self),
+            name: AppConfig.updatesBridgeHandlerName
         )
         if let scriptURL = Bundle.main.url(
             forResource: AppConfig.compatibilityScriptName,
@@ -240,7 +219,7 @@ final class InventoryViewController: UIViewController {
         NSLayoutConstraint.activate([
             webView.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
             webView.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
-            webView.topAnchor.constraint(equalTo: updateBar.bottomAnchor),
+            webView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             bottomConstraint
         ])
     }
@@ -366,7 +345,7 @@ final class InventoryViewController: UIViewController {
         NSLayoutConstraint.activate([
             banner.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
             banner.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
-            banner.topAnchor.constraint(equalTo: updateBar.bottomAnchor, constant: 10),
+            banner.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 10),
             banner.heightAnchor.constraint(greaterThanOrEqualToConstant: 48)
         ])
     }
@@ -476,6 +455,23 @@ extension InventoryViewController: WKScriptMessageHandler {
         _ userContentController: WKUserContentController,
         didReceive message: WKScriptMessage
     ) {
+        if message.name == AppConfig.updatesBridgeHandlerName {
+            guard isTrusted(message.frameInfo),
+                  let payload = message.body as? [String: Any], payload.count == 1,
+                  let action = payload["action"] as? String else { return }
+            // This separate bridge only opens the fixed native update screen.
+            // It never accepts a download URL, installer path or command.
+            switch action {
+            case "ready":
+                updateEntryReady = true
+                refreshUpdateEntry()
+            case "openUpdates":
+                openUpdates()
+            default:
+                break
+            }
+            return
+        }
         #if DEBUG
         let debugPayload = message.body as? [String: Any]
         let debugOrigin = message.frameInfo.securityOrigin
@@ -571,11 +567,16 @@ extension InventoryViewController: WKNavigationDelegate {
         }
     }
 
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        updateEntryReady = false
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard AppConfig.isTrusted(webView.url) else { return }
         hasLoadedPage = true
         loadingOverlay.isHidden = true
         errorOverlay.isHidden = true
+        refreshUpdateEntry()
     }
 
     func webView(
@@ -601,6 +602,7 @@ extension InventoryViewController: WKNavigationDelegate {
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         navigationGeneration += 1
+        updateEntryReady = false
         hasLoadedPage = false
         showFailure("页面暂时中断，请重试。已保存的库存仍保留在此设备中。")
     }

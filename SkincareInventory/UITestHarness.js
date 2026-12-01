@@ -95,6 +95,14 @@
     button('Test inspect inventory', function () {
       say('inventory:' + api.state().products.map(function(p){return p.name;}).join('|'));
     });
+    button('Test open updates', function () {
+      // Keep the existing status visible after closing the native sheet, so a
+      // document reload cannot masquerade as preserving the current page.
+      api.switchTab('me');
+      var entry = document.getElementById('inventory-app-updates-button');
+      if (!entry) { say('updates:entry-missing'); return; }
+      entry.click();
+    });
     button('Test import empty inventory', function () {
       var empty={app:fixture.app,v:1,products:[],logs:[],trash:[]};
       var file=new File([JSON.stringify(empty)],'empty.json',{type:'application/json'});

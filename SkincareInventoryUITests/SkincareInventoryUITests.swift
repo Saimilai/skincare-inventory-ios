@@ -38,11 +38,15 @@ final class SkincareInventoryUITests: XCTestCase {
         button.tap()
     }
 
-    private func captureDiagnostics(_ title: String) {
+    private func captureScreenshot(_ title: String) {
         let screenshot = XCTAttachment(screenshot: app.screenshot())
         screenshot.name = title
         screenshot.lifetime = .keepAlways
         add(screenshot)
+    }
+
+    private func captureDiagnostics(_ title: String) {
+        captureScreenshot(title)
         print(app.debugDescription)
     }
 
@@ -96,9 +100,7 @@ final class SkincareInventoryUITests: XCTestCase {
         status("inventory:模拟器测试面霜")
         // Opening/checking/closing the native update screen must leave the
         // current document and its persistent inventory intact.
-        let updates = app.buttons["inventory.updates"]
-        XCTAssertTrue(updates.waitForExistence(timeout: 5))
-        updates.tap()
+        tap("Test open updates")
         XCTAssertTrue(app.staticTexts["当前已是最新版本"].waitForExistence(timeout: 10))
         let closeUpdates = app.buttons["inventory.update.close"]
         XCTAssertTrue(closeUpdates.isHittable)
@@ -190,6 +192,51 @@ final class SkincareInventoryUITests: XCTestCase {
         status("invalid-import:stock=1")
         tap("Test inspect inventory")
         status("inventory:模拟器测试面霜")
+    }
+
+    func testUpdatesAppearOnlyAtBottomOfMyPage() {
+        tap("Test hide harness")
+        let webView = app.webViews.firstMatch
+        let updates = webView.buttons["App 更新"]
+        XCTAssertTrue(webView.staticTexts["库存清单"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["inventory.updates"].exists, "The global native update bar must be removed.")
+        XCTAssertFalse(updates.exists, "The inventory page must not show an update entry.")
+        captureScreenshot("Inventory page without a global update bar")
+
+        tap("记录")
+        XCTAssertFalse(updates.exists, "The records page must not show an update entry.")
+        captureScreenshot("Records page without an update entry")
+
+        tap("我的")
+        XCTAssertTrue(updates.waitForExistence(timeout: 5))
+        for _ in 0..<8 {
+            webView.swipeUp()
+            if updates.isHittable { break }
+        }
+        XCTAssertTrue(updates.isHittable, "The update entry must be reachable at the bottom of My page.")
+        let websiteVersion = webView.staticTexts.matching(
+            NSPredicate(format: "label BEGINSWITH %@", "库存手记 ·")
+        ).firstMatch
+        XCTAssertTrue(websiteVersion.exists)
+        XCTAssertGreaterThanOrEqual(updates.frame.minY, websiteVersion.frame.maxY - 1,
+                                    "The update entry must follow the website's final version line.")
+        XCTAssertGreaterThanOrEqual(updates.frame.minY, webView.frame.minY)
+        XCTAssertLessThanOrEqual(updates.frame.maxY, app.buttons["我的"].frame.minY,
+                                 "The tab bar must not cover the update entry.")
+        captureScreenshot("My page with App updates at the bottom")
+        let entryPosition = updates.frame
+
+        updates.tap()
+        XCTAssertTrue(app.staticTexts["当前已是最新版本"].waitForExistence(timeout: 10))
+        tap("inventory.update.close")
+        let returned = NSPredicate { _, _ in
+            updates.exists && updates.isHittable && abs(updates.frame.minY - entryPosition.minY) <= 2
+        }
+        XCTAssertEqual(XCTWaiter.wait(
+            for: [XCTNSPredicateExpectation(predicate: returned, object: nil)], timeout: 10
+        ), .completed, "Closing updates must retain the current My page and scroll position.")
+        tap("库存")
+        XCTAssertFalse(updates.exists)
     }
 
     func testWebsiteLayoutWithoutTestOverlay() {

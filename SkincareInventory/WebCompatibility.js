@@ -1,6 +1,7 @@
 /*
  * The site remains unchanged. This document-start adapter hands its existing
- * JSON/XLSX Blob downloads to the app's native file share controller.
+ * JSON/XLSX Blob downloads to the app's native file share controller, and adds
+ * the native App update entry at the end of the site's My page.
  */
 (function () {
   'use strict';
@@ -215,4 +216,114 @@
     value: settle
   });
   Object.defineProperty(window, '__inventoryFileBridgeVersion', { value: 1 });
+})();
+
+/* The App-only update entry belongs to the My page, in its normal scroll flow. */
+(function () {
+  'use strict';
+
+  var handler;
+  try {
+    handler = window.webkit && window.webkit.messageHandlers &&
+      window.webkit.messageHandlers.inventoryUpdates;
+    if (window.top !== window ||
+        window.location.origin !== 'https://skincare-k-test-20261115.pages.dev' ||
+        !handler || typeof handler.postMessage !== 'function' ||
+        window.__inventoryAppUpdates) return;
+  } catch (_) {
+    return;
+  }
+
+  var state = { version: '', availableVersion: '' };
+  var versionLabel;
+  var updateLabel;
+
+  function version(value) {
+    return typeof value === 'string' && /^\d+\.\d+\.\d+$/.test(value) ? value : '';
+  }
+
+  function isNewer(candidate, current) {
+    if (!candidate || !current) return false;
+    var next = candidate.split('.');
+    var installed = current.split('.');
+    for (var i = 0; i < 3; i++) {
+      var a = next[i].replace(/^0+(?=\d)/, '');
+      var b = installed[i].replace(/^0+(?=\d)/, '');
+      if (a.length !== b.length) return a.length > b.length;
+      if (a !== b) return a > b;
+    }
+    return false;
+  }
+
+  function paint() {
+    if (!versionLabel) return;
+    versionLabel.textContent = state.version ? '当前 App ' + state.version : '查看版本与更新';
+    var hasUpdate = isNewer(state.availableVersion, state.version);
+    updateLabel.textContent = hasUpdate ? '有新版' : '';
+  }
+
+  function update(value) {
+    if (!value || typeof value !== 'object') return;
+    state.version = version(value.version);
+    state.availableVersion = version(value.availableVersion);
+    paint();
+  }
+
+  Object.defineProperty(window, '__inventoryAppUpdates', {
+    value: Object.freeze({ update: update })
+  });
+
+  function install() {
+    var page = document.querySelector('#view-me .my-page');
+    if (!page || document.getElementById('inventory-app-updates')) return;
+
+    var section = document.createElement('section');
+    section.id = 'inventory-app-updates';
+    section.className = 'my-section';
+    section.style.cssText = 'padding-top:0;padding-bottom:0;border-top:1px solid var(--line);border-bottom:0;';
+
+    var button = document.createElement('button');
+    button.id = 'inventory-app-updates-button';
+    button.type = 'button';
+    button.className = 'row-btn';
+    button.setAttribute('aria-label', 'App 更新');
+    button.setAttribute('aria-describedby', 'inventory-app-updates-version inventory-app-updates-status');
+    button.style.cssText = 'margin:0;padding:15px 0;min-height:52px;border:0;border-radius:0;background:transparent;font-size:12px;';
+
+    var title = document.createElement('span');
+    title.textContent = 'App 更新';
+    versionLabel = document.createElement('small');
+    versionLabel.id = 'inventory-app-updates-version';
+    versionLabel.style.cssText = 'display:block;margin-top:3px;color:var(--txt3);font-size:10px;';
+    title.appendChild(versionLabel);
+    button.appendChild(title);
+
+    var trailing = document.createElement('span');
+    trailing.className = 'chev';
+    trailing.style.cssText = 'display:flex;align-items:center;gap:9px;';
+    updateLabel = document.createElement('span');
+    updateLabel.id = 'inventory-app-updates-status';
+    updateLabel.style.cssText = 'color:var(--accent);font-size:10px;';
+    trailing.appendChild(updateLabel);
+    var arrow = document.createElement('span');
+    arrow.textContent = '›';
+    arrow.setAttribute('aria-hidden', 'true');
+    arrow.style.fontSize = '18px';
+    trailing.appendChild(arrow);
+    button.appendChild(trailing);
+
+    button.addEventListener('click', function () {
+      handler.postMessage({ action: 'openUpdates' });
+    });
+    section.appendChild(button);
+    page.appendChild(section);
+    paint();
+    handler.postMessage({ action: 'ready' });
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', install, { once: true });
+  } else {
+    install();
+  }
 })();
