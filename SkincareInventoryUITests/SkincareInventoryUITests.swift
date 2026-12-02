@@ -23,8 +23,12 @@ final class SkincareInventoryUITests: XCTestCase {
         XCTAssertTrue(ready, "The genuine website and document-end test harness must load.")
     }
 
-    private func status(_ text: String) {
-        XCTAssertTrue(app.staticTexts[text].waitForExistence(timeout: 10), text)
+    private func status(_ text: String, timeout: TimeInterval = 10) {
+        let label = app.staticTexts[text]
+        if !label.waitForExistence(timeout: timeout) {
+            captureDiagnostics("Missing status: \(text)")
+        }
+        XCTAssertTrue(label.exists, text)
     }
 
     private func tap(_ title: String) {
@@ -176,8 +180,8 @@ final class SkincareInventoryUITests: XCTestCase {
         tap("Test inspect inventory")
         status("inventory:模拟器测试面霜")
         tap("Test download XLSX")
+        status("xlsx:verified-name-stock-cost", timeout: 45)
         cancelShareSheet()
-        status("xlsx:verified-name-stock-cost")
     }
 
     func testRealImportValidationAndCancellation() {

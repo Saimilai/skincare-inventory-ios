@@ -69,18 +69,24 @@
       }
     });
     button('Test download XLSX', async function () {
-      var blob=await InventoryExcel.create(api.excelRows());
-      var zip=await JSZip.loadAsync(blob);
-      var parser=new DOMParser();
-      var inventory=parser.parseFromString(await zip.file('xl/worksheets/sheet1.xml').async('string'),'application/xml');
-      var prices=parser.parseFromString(await zip.file('xl/worksheets/sheet2.xml').async('string'),'application/xml');
-      function cell(doc, ref) {var node=doc.querySelector('c[r="'+ref+'"]');return node ? node.textContent : '';}
-      if(cell(inventory,'B2')!=='模拟器测试面霜' || cell(inventory,'I2')!=='1' || cell(prices,'W2')!=='50') {
-        say('xlsx:content-mismatch'); return;
+      say('xlsx:generating');
+      try {
+        var blob=await InventoryExcel.create(api.excelRows());
+        var zip=await JSZip.loadAsync(blob);
+        var parser=new DOMParser();
+        var inventory=parser.parseFromString(await zip.file('xl/worksheets/sheet1.xml').async('string'),'application/xml');
+        var prices=parser.parseFromString(await zip.file('xl/worksheets/sheet2.xml').async('string'),'application/xml');
+        function cell(doc, ref) {var node=doc.querySelector('c[r="'+ref+'"]');return node ? node.textContent : '';}
+        if(cell(inventory,'B2')!=='模拟器测试面霜' || cell(inventory,'I2')!=='1' || cell(prices,'W2')!=='50') {
+          say('xlsx:content-mismatch'); return;
+        }
+        say('xlsx:verified-name-stock-cost');
+        var anchor=document.createElement('a'); anchor.href=URL.createObjectURL(blob);
+        anchor.download='测试库存.xlsx'; anchor.click(); URL.revokeObjectURL(anchor.href);
+      } catch(error) {
+        console.error('Inventory UI harness XLSX export failed:',error.stack || error.message || String(error));
+        say('xlsx:error:'+(error.message || String(error)));
       }
-      say('xlsx:verified-name-stock-cost');
-      var anchor=document.createElement('a'); anchor.href=URL.createObjectURL(blob);
-      anchor.download='测试库存.xlsx'; anchor.click(); URL.revokeObjectURL(anchor.href);
     });
     button('Test import fixture', function () {
       var file = new File([JSON.stringify(fixture)], '测试导入.json', {type:'application/json'});
