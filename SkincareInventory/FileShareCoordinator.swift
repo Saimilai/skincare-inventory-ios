@@ -50,6 +50,19 @@ final class FileShareCoordinator {
     private weak var presenter: UIViewController?
     private(set) var isBusy = false
     private var activeController: UIActivityViewController?
+    #if DEBUG
+    var diagnosticHandler: ((String) -> Void)?
+
+    private func recordDiagnostic(_ message: String) {
+        if Thread.isMainThread {
+            diagnosticHandler?(message)
+        } else {
+            DispatchQueue.main.async { [weak self] in
+                self?.diagnosticHandler?(message)
+            }
+        }
+    }
+    #endif
 
     init(presenter: UIViewController) {
         self.presenter = presenter
@@ -107,7 +120,13 @@ final class FileShareCoordinator {
         completion: @escaping (FileShareResult) -> Void
     ) {
         precondition(Thread.isMainThread)
+        #if DEBUG
+        recordDiagnostic("share:received:\(filename)")
+        #endif
         guard !isBusy else {
+            #if DEBUG
+            recordDiagnostic("share:rejected:busy:\(filename)")
+            #endif
             completion(.error("已有文件分享操作正在进行，请先完成或取消。"))
             return
         }
@@ -150,11 +169,17 @@ final class FileShareCoordinator {
                 }
                 switch prepared {
                 case .success(let file):
+                    #if DEBUG
+                    self.recordDiagnostic("prepare:ready:\(filename)")
+                    #endif
                     self.present(file, completion: completion)
                 case .failure(let error):
                     self.isBusy = false
                     let message = (error as? FileExportValidationError)?.errorDescription
                         ?? "无法准备导出文件，请检查设备存储空间后重试。"
+                    #if DEBUG
+                    self.recordDiagnostic("prepare:error:\(filename):\(message)")
+                    #endif
                     completion(.error(message))
                 }
             }
@@ -169,6 +194,19 @@ final class FileShareCoordinator {
               presenter.isViewLoaded,
               presenter.view.window != nil,
               presenter.presentedViewController == nil else {
+            #if DEBUG
+            let reason: String
+            if self.presenter == nil {
+                reason = "missing-presenter"
+            } else if self.presenter?.isViewLoaded != true {
+                reason = "view-not-loaded"
+            } else if self.presenter?.view.window == nil {
+                reason = "offscreen"
+            } else {
+                reason = "presented-controller"
+            }
+            recordDiagnostic("present:rejected:\(reason):\(prepared.file.lastPathComponent)")
+            #endif
             Self.removeTemporaryDirectory(prepared.directory)
             isBusy = false
             completion(.error("当前页面暂时无法分享，请关闭弹窗后重试。"))
@@ -184,8 +222,17 @@ final class FileShareCoordinator {
             self?.activeController = nil
             self?.isBusy = false
             if error != nil {
+                #if DEBUG
+                if let error = error {
+                    let nativeError = error as NSError
+                    self?.recordDiagnostic("share:error:\(prepared.file.lastPathComponent):\(nativeError.domain):\(nativeError.code)")
+                }
+                #endif
                 completion(.error("系统未能完成分享，请重试。"))
             } else {
+                #if DEBUG
+                self?.recordDiagnostic("share:\(completed ? "shared" : "cancelled"):\(prepared.file.lastPathComponent)")
+                #endif
                 completion(completed ? .shared : .cancelled)
             }
         }
@@ -200,7 +247,14 @@ final class FileShareCoordinator {
             popover.permittedArrowDirections = []
         }
         activeController = controller
+        #if DEBUG
+        recordDiagnostic("present:begin:\(prepared.file.lastPathComponent)")
+        presenter.present(controller, animated: true) { [weak self] in
+            self?.recordDiagnostic("present:shown:\(prepared.file.lastPathComponent)")
+        }
+        #else
         presenter.present(controller, animated: true)
+        #endif
     }
 
     private static func removeTemporaryDirectory(_ directory: URL) {

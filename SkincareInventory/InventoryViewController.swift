@@ -31,7 +31,17 @@ final class InventoryViewController: UIViewController {
     private var webViewBottomConstraint: NSLayoutConstraint?
     private var keyboardFrameInScreen: CGRect?
     private var keyboardObservers: [NSObjectProtocol] = []
-    private lazy var fileShareCoordinator = FileShareCoordinator(presenter: self)
+    private lazy var fileShareCoordinator: FileShareCoordinator = {
+        let coordinator = FileShareCoordinator(presenter: self)
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-ui-testing") {
+            coordinator.diagnosticHandler = { [weak self] event in
+                self?.traceUITestExport("native:\(event)")
+            }
+        }
+        #endif
+        return coordinator
+    }()
     private lazy var updateChecker = makeInventoryUpdateService()
     private var didCheckUpdates = false
     private var updateEntryReady = false
@@ -423,6 +433,17 @@ final class InventoryViewController: UIViewController {
             && AppConfig.isTrusted(webView.url)
     }
 
+    #if DEBUG
+    private func traceUITestExport(_ event: String) {
+        guard ProcessInfo.processInfo.arguments.contains("-ui-testing"),
+              AppConfig.isTrusted(webView.url),
+              let data = try? JSONSerialization.data(withJSONObject: [event]),
+              let argument = String(data: data, encoding: .utf8) else { return }
+        let script = "if(typeof window.__inventoryUITestNativeEvent==='function'){window.__inventoryUITestNativeEvent.apply(window,\(argument));}"
+        webView.evaluateJavaScript(script, completionHandler: nil)
+    }
+    #endif
+
     private func completeBridge(
         requestID: String,
         result: FileShareResult,
@@ -430,6 +451,7 @@ final class InventoryViewController: UIViewController {
     ) {
         #if DEBUG
         print("[InventoryFileBridge] completion request=\(requestID) result=\(result.bridgeResponse) generation=\(generation)/\(navigationGeneration)")
+        traceUITestExport("native:complete:\(result.bridgeResponse)")
         #endif
         if case .error(let message) = result { showNotice(message) }
         guard generation == navigationGeneration, AppConfig.isTrusted(webView.url),
@@ -478,6 +500,7 @@ extension InventoryViewController: WKScriptMessageHandler {
         let debugFilename = debugPayload?["filename"] as? String ?? "<missing>"
         print("[InventoryFileBridge] received handler=\(message.name) fields=\(debugPayload?.keys.sorted() ?? []) filename=\(debugFilename)")
         print("[InventoryFileBridge] origin=\(debugOrigin.protocol)://\(debugOrigin.host):\(debugOrigin.port) mainFrame=\(message.frameInfo.isMainFrame) trusted=\(isTrusted(message.frameInfo))")
+        traceUITestExport("native:received:\(debugFilename):trusted=\(isTrusted(message.frameInfo))")
         #endif
         guard message.name == AppConfig.bridgeHandlerName, isTrusted(message.frameInfo),
               let payload = message.body as? [String: Any],
@@ -485,6 +508,7 @@ extension InventoryViewController: WKScriptMessageHandler {
               !requestID.isEmpty, requestID.utf8.count <= 128 else {
             #if DEBUG
             print("[InventoryFileBridge] rejected origin/handler/request metadata")
+            traceUITestExport("native:rejected-metadata")
             #endif
             return
         }

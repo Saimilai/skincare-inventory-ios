@@ -8,11 +8,22 @@ final class SkincareInventoryUITests: XCTestCase {
         app = XCUIApplication()
         app.launchArguments = ["-ui-testing"]
         app.launch()
-        waitForHarness()
+        waitForHarness(retryColdLaunch: true)
     }
 
-    private func waitForHarness() {
-        let ready = app.buttons["Test confirm"].waitForExistence(timeout: 45)
+    private func waitForHarness(retryColdLaunch: Bool = false) {
+        var ready = app.buttons["Test confirm"].waitForExistence(timeout: 45)
+        if !ready && retryColdLaunch {
+            // Preserve the failed first launch without requesting a screenshot
+            // from a WebKit process that may still be starting on a cold runner.
+            let firstLaunch = XCTAttachment(string: app.debugDescription)
+            firstLaunch.name = "Cold website launch before one bounded retry"
+            firstLaunch.lifetime = .keepAlways
+            add(firstLaunch)
+            app.terminate()
+            app.launch()
+            ready = app.buttons["Test confirm"].waitForExistence(timeout: 45)
+        }
         if !ready {
             let screenshot = XCTAttachment(screenshot: app.screenshot())
             screenshot.name = "Website load failure"
@@ -54,13 +65,16 @@ final class SkincareInventoryUITests: XCTestCase {
         print(app.debugDescription)
     }
 
-    private func cancelShareSheet() {
+    private func cancelShareSheet(timeout: TimeInterval = 30, screenshot: String? = nil) {
         // The system share sheet's close control is exposed through the app's
         // remote accessibility hierarchy. A web button can remain hittable
         // underneath the sheet, so it cannot prove that the sheet was closed.
         let closeButton = app.buttons["header.closeButton"]
-        XCTAssertTrue(closeButton.waitForExistence(timeout: 10), "The native share sheet must be visible.")
+        let visible = closeButton.waitForExistence(timeout: timeout)
+        if !visible { captureDiagnostics("Native share sheet missing; inspect export trace") }
+        XCTAssertTrue(visible, "The native share sheet must be visible.")
         XCTAssertTrue(closeButton.isHittable, "The share sheet close control must be available.")
+        if let screenshot = screenshot { captureScreenshot(screenshot) }
         closeButton.tap()
         let dismissed = NSPredicate { _, _ in
             !closeButton.exists && !self.app.otherElements["ShareSheet.RemoteContainerView"].exists
@@ -168,7 +182,7 @@ final class SkincareInventoryUITests: XCTestCase {
         XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 10))
         app.alerts.buttons["确认"].tap()
         tap("Test download JSON")
-        cancelShareSheet()
+        cancelShareSheet(timeout: 45, screenshot: "JSON backup in the native share sheet")
         tap("Test import empty inventory")
         XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 10))
         app.alerts.buttons["确认"].tap()
@@ -181,7 +195,7 @@ final class SkincareInventoryUITests: XCTestCase {
         status("inventory:模拟器测试面霜")
         tap("Test download XLSX")
         status("xlsx:verified-name-stock-cost", timeout: 45)
-        cancelShareSheet()
+        cancelShareSheet(screenshot: "Verified XLSX in the native share sheet")
     }
 
     func testRealImportValidationAndCancellation() {

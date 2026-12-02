@@ -23,6 +23,57 @@
     status.style.cssText = 'min-height:40px;white-space:pre-wrap;grid-column:1 / -1;';
     panel.appendChild(status);
     function say(text) { status.textContent = text; }
+    // Keep export diagnostics separate from the existing test result status.
+    // Native Debug builds can append acknowledgements without hiding JSON/XLSX
+    // content assertions. Only bounded stage descriptions, never file bytes.
+    var exportTrace = document.createElement('p');
+    exportTrace.id = 'inventory-ui-export-trace';
+    exportTrace.style.cssText = 'margin:0;max-height:180px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;grid-column:1 / -1;font-size:12px;';
+    var exportEvents = [];
+    function traceExport(text) {
+      exportEvents.push(String(text).slice(0, 240));
+      if (exportEvents.length > 12) exportEvents.shift();
+      exportTrace.textContent = exportEvents.join('\n');
+    }
+    function clearExportTrace() {
+      exportEvents.length = 0;
+      exportTrace.textContent = '';
+    }
+    window.__inventoryUITestNativeEvent = traceExport;
+    try {
+      var readAsDataURL = FileReader.prototype.readAsDataURL;
+      FileReader.prototype.readAsDataURL = function (blob) {
+        var reader = this;
+        traceExport('js:reader-start:' + blob.size + ':' + blob.type);
+        function finished(event) {
+          reader.removeEventListener('load', finished);
+          reader.removeEventListener('error', finished);
+          reader.removeEventListener('abort', finished);
+          traceExport('js:reader-' + event.type);
+        }
+        reader.addEventListener('load', finished);
+        reader.addEventListener('error', finished);
+        reader.addEventListener('abort', finished);
+        try { return readAsDataURL.apply(reader, arguments); }
+        catch (error) {
+          finished({ type: 'throw' });
+          throw error;
+        }
+      };
+    } catch (_) { /* Diagnostic hooks must not prevent the harness from loading. */ }
+    try {
+      var nativeFiles = window.webkit.messageHandlers.inventoryFiles;
+      // Some host objects provide fresh wrappers or read-only methods. Leave
+      // those alone; the native acknowledgement remains the source of truth.
+      if (nativeFiles === window.webkit.messageHandlers.inventoryFiles &&
+          typeof nativeFiles.postMessage === 'function') {
+        var postMessage = nativeFiles.postMessage;
+        nativeFiles.postMessage = function (message) {
+          traceExport('js:post-message:' + (message && message.filename || '<missing>'));
+          return postMessage.apply(nativeFiles, arguments);
+        };
+      }
+    } catch (_) { /* Unsupported diagnostic wrapping does not change exports. */ }
     window.addEventListener('error', function (event) {
       var detail=event.message || (event.error && event.error.message) || 'unknown error';
       console.error('Inventory UI harness JavaScript error:',detail,event.filename || '',event.lineno || 0);
@@ -54,6 +105,8 @@
       navigator.share({files:[file]}).then(function () {say('share:shared');},function(error){say('share:'+error.name);});
     });
     button('Test download JSON', function () {
+      clearExportTrace();
+      traceExport('js:json-click');
       try {
         api.switchTab('me');
         var exportButton=document.getElementById('btn-export');
@@ -121,6 +174,7 @@
     });
     button('Test reload page', function () {location.reload();});
     button('Test hide harness', function () {panel.remove();});
+    panel.appendChild(exportTrace);
     document.body.appendChild(panel);
     say('harness:ready');
   }
